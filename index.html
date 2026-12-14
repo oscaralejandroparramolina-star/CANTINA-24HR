@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cantina 24 horas</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,sans-serif;background:#f5f4f0;color:#1d1d1b}
+header{display:flex;gap:12px;align-items:center;padding:12px 16px;background:#14342b;color:#fff}
+header span{margin-left:auto;font-size:14px}
+nav{display:flex;gap:6px;padding:8px 12px;background:#fff;border-bottom:1px solid #ddd;overflow-x:auto}
+main{max-width:900px;margin:0 auto;padding:16px 16px 120px}
+h2{font-size:18px;margin:18px 0 8px}
+button,input,select{font:inherit;border-radius:8px;padding:10px 12px;border:1px solid #c9c7c0;background:#fff}
+button{cursor:pointer;background:#1f6f54;border-color:#1f6f54;color:#fff;white-space:nowrap}
+button.gris{background:#fff;color:#1d1d1b;border-color:#c9c7c0}
+button.rojo{background:#fff;color:#a32b1f;border-color:#d9a29c}
+button:disabled{opacity:.45;cursor:default}
+nav button{background:none;color:#1d1d1b;border-color:transparent}
+nav button.activo{background:#14342b;color:#fff}
+.tarjeta{background:#fff;border:1px solid #e2e0da;border-radius:12px;padding:14px}
+.rejilla{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.producto{display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:#fff;color:#1d1d1b;border-color:#e2e0da;white-space:normal}
+.producto small,.tenue{color:#6b6a65;font-size:13px}
+.bajo{color:#a32b1f;font-weight:600}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;font-size:14px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid #eee}
+.n{text-align:right;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+.fila{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.cifra{font-size:24px;font-weight:700}
+form.columna{display:grid;gap:10px;max-width:340px;margin:40px auto}
+form.rejilla label{display:grid;gap:4px;font-size:13px}
+#carrito{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:2px solid #1f6f54;padding:12px 16px;max-height:45vh;overflow:auto}
+#aviso{position:fixed;top:64px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:8px;background:#14342b;color:#fff;z-index:9;max-width:90%}
+#aviso.error{background:#a32b1f}
+[hidden]{display:none!important}
+form.rejilla input{width:100%;min-width:0}
+</style>
+</head>
+<body>
+<header><strong>Cantina 24h</strong><span id="quien"></span><button id="salir" class="gris" hidden>Salir</button></header>
+<nav id="menu" hidden></nav>
+<main id="vista"></main>
+<div id="aviso" role="status" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// Pega aqui los datos de tu proyecto (Supabase > boton "Connect").
+// Usa SOLO la clave "publishable". Nunca la "secret".
+window.CONFIG = {
+  url: "https://yqxpjhluijobxxtgvhtb.supabase.co",
+  key: "PEGA_AQUI_TU_CLAVE_sb_publishable"
+};
+</script>
+<script>
+const ZONA = "America/Bogota";
+const $ = (s) => document.querySelector(s);
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const plata = (n) => "$" + Number(n || 0).toLocaleString("es-CO");
+const hoy = () => new Date().toLocaleDateString("en-CA", { timeZone: ZONA }); // AAAA-MM-DD
+const hora = (f) => new Date(f).toLocaleString("es-CO", { timeZone: ZONA, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const diaDe = (f) => new Date(f).toLocaleDateString("en-CA", { timeZone: ZONA });
+
+const sinConfigurar = window.CONFIG.key.startsWith("PEGA");
+const db = sinConfigurar ? null : window.supabase.createClient(window.CONFIG.url, window.CONFIG.key);
+let perfil = null, carrito = new Map(), pago = "efectivo";
+
+function avisar(texto, error) {
+  const a = $("#aviso");
+  a.textContent = texto; a.className = error ? "error" : ""; a.hidden = false;
+  clearTimeout(avisar.t); avisar.t = setTimeout(() => (a.hidden = true), 4000);
+}
+function revisar({ data, error }) {
+  if (error) { avisar(error.message, true); throw error; }
+  return data;
+}
+// Trae todas las filas (Supabase entrega maximo 1000 por consulta)
+async function todo(consulta) {
+  let filas = [], desde = 0;
+  for (;;) {
+    const lote = revisar(await consulta().range(desde, desde + 999));
+    filas = filas.concat(lote);
+    if (lote.length < 1000) return filas;
+    desde += 1000;
+  }
+}
+const productos = () => todo(() => db.from("can_productos").select("*").order("categoria").order("nombre").order("id"));
+
+/* ---------- Ingreso ---------- */
+function pantallaIngreso() {
+  $("#menu").hidden = true; $("#salir").hidden = true; $("#quien").textContent = "";
+  $("#vista").innerHTML = sinConfigurar
+    ? `<div class="tarjeta">Falta pegar tu clave <b>publishable</b> en el archivo <b>config.js</b>.</div>`
+    : `<form class="columna" id="ingreso"><h2>Ingresar</h2>
+        <input name="correo" type="email" placeholder="Correo" required autocomplete="username">
+        <input name="clave" type="password" placeholder="Contraseña" required autocomplete="current-password">
+        <button>Entrar</button></form>`;
+  $("#ingreso")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const { error } = await db.auth.signInWithPassword({ email: f.get("correo"), password: f.get("clave") });
+    if (error) return avisar("Correo o contraseña incorrectos", true);
+    iniciar();
+  });
+}
+
+async function iniciar() {
+  if (sinConfigurar) return pantallaIngreso();
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return pantallaIngreso();
+  const { data, error } = await db.from("can_perfiles").select("*").eq("id", session.user.id).maybeSingle();
+  if (error || !data) {
+    await db.auth.signOut(); pantallaIngreso();
+    return avisar(error ? error.message : "Este usuario no tiene rol asignado", true);
+  }
+  perfil = data;
+  $("#quien").textContent = perfil.nombre; $("#salir").hidden = false;
+  const paginas = perfil.rol === "admin"
+    ? { Reportes: verReportes, Gastos: verGastos, Inventario: verInventario, Conteos: verConteos, Vender: verVender }
+    : { Vender: verVender, "Mis ventas de hoy": verMisVentas, "Contar inventario": verContar };
+  const menu = $("#menu");
+  menu.hidden = false;
+  menu.innerHTML = Object.keys(paginas).map((n) => `<button data-p="${n}">${n}</button>`).join("");
+  menu.onclick = (e) => {
+    const n = e.target.dataset.p; if (!n) return;
+    menu.querySelectorAll("button").forEach((b) => b.classList.toggle("activo", b === e.target));
+    paginas[n]();
+  };
+  menu.querySelector("button").click();
+}
+$("#salir").onclick = async () => { await db.auth.signOut(); carrito.clear(); perfil = null; pantallaIngreso(); };
+
+/* ---------- Vender ---------- */
+async function verVender() {
+  const lista = (await productos()).filter((p) => p.activo);
+  $("#vista").innerHTML = `<input id="buscar" placeholder="Buscar producto" style="width:100%">
+    <p class="tenue">Toca un producto para agregarlo a la venta.</p>
+    <div class="rejilla" id="catalogo"></div><div id="carrito" hidden></div>`;
+  const pintarCatalogo = () => {
+    const q = $("#buscar").value.toLowerCase();
+    $("#catalogo").innerHTML = lista.filter((p) => p.nombre.toLowerCase().includes(q)).map((p) =>
+      `<button class="producto" data-id="${p.id}" ${p.stock ? "" : "disabled"}>
+        <b>${esc(p.nombre)}</b><span>${plata(p.precio)}</span>
+        <small class="${p.stock <= p.stock_minimo ? "bajo" : ""}">Quedan ${p.stock}</small></button>`).join("")
+      || `<p>No hay productos.</p>`;
+  };
+  const pintarCarrito = () => {
+    const c = $("#carrito");
+    c.hidden = !carrito.size;
+    let total = 0;
+    const filas = [...carrito].map(([id, cant]) => {
+      const p = lista.find((x) => x.id === id);
+      if (!p) { carrito.delete(id); return ""; }
+      total += p.precio * cant;
+      return `<div class="fila"><span style="flex:1">${cant} × ${esc(p.nombre)}</span><span>${plata(p.precio * cant)}</span>
+        <button class="gris" data-menos="${id}" aria-label="Quitar uno">−</button></div>`;
+    }).join("");
+    c.innerHTML = `${filas}<div class="fila" style="margin-top:8px">
+      <span class="cifra" style="flex:1">${plata(total)}</span>
+      <select id="pago"><option value="efectivo">Efectivo</option><option value="transferencia">Transferencia</option></select>
+      <button id="cobrar">Guardar venta</button></div>`;
+    $("#pago").value = pago;
+    $("#pago").onchange = (e) => (pago = e.target.value);
+    $("#cobrar").onclick = async (e) => {
+      e.target.disabled = true;
+      const items = [...carrito].map(([id, cantidad]) => ({ id, cantidad }));
+      const { error } = await db.rpc("can_vender", { items, medio: pago });
+      if (error) { e.target.disabled = false; return avisar(error.message, true); }
+      carrito.clear(); pago = "efectivo"; avisar("Venta guardada"); verVender();
+    };
+  };
+  $("#buscar").oninput = pintarCatalogo;
+  $("#catalogo").onclick = (e) => {
+    const b = e.target.closest("[data-id]"); if (!b) return;
+    const id = Number(b.dataset.id), p = lista.find((x) => x.id === id), n = carrito.get(id) || 0;
+    if (n >= p.stock) return avisar("No quedan más unidades", true);
+    carrito.set(id, n + 1); pintarCarrito();
+  };
+  $("#carrito").onclick = (e) => {
+    const id = Number(e.target.dataset.menos); if (!id) return;
+    const n = carrito.get(id) - 1;
+    n ? carrito.set(id, n) : carrito.delete(id);
+    pintarCarrito();
+  };
+  pintarCatalogo(); pintarCarrito();
+}
+
+/* ---------- Vendedor: mis ventas y conteo ---------- */
+const ventasEntre = (desde, hasta) => todo(() => db.from("can_ventas").select("*, can_productos(nombre)")
+  .gte("fecha", `${desde}T00:00:00-05:00`).lt("fecha", `${sumar(hasta, 1)}T00:00:00-05:00`).order("fecha").order("id"));
+function sumar(dia, n) {
+  const d = new Date(dia + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function tabla(titulos, filas) {
+  return `<div class="scroll"><table><thead><tr>${titulos.map((t) => `<th>${t}</th>`).join("")}</tr></thead>
+    <tbody>${filas.join("") || `<tr><td colspan="${titulos.length}">Sin registros</td></tr>`}</tbody></table></div>`;
+}
+
+async function verMisVentas() {
+  const v = (await ventasEntre(hoy(), hoy())).filter((x) => x.vendedor === perfil.id && !x.anulada);
+  const total = (m) => v.filter((x) => !m || x.pago === m).reduce((s, x) => s + x.precio * x.cantidad, 0);
+  $("#vista").innerHTML = `<div class="tarjeta"><div class="tenue">Vendido hoy</div><div class="cifra">${plata(total())}</div>
+    <div>Efectivo ${plata(total("efectivo"))} · Transferencia ${plata(total("transferencia"))}</div></div><h2>Detalle</h2>` +
+    tabla(["Hora", "Producto", "Cant.", "Total"], v.reverse().map((x) =>
+      `<tr><td>${hora(x.fecha)}</td><td>${esc(x.can_productos.nombre)}</td><td class="n">${x.cantidad}</td><td class="n">${plata(x.precio * x.cantidad)}</td></tr>`));
+}
+
+async function verContar() {
+  const lista = (await productos()).filter((p) => p.activo);
+  $("#vista").innerHTML = `<h2>¿Cuánto producto hay?</h2>
+    <p class="tenue">Cuenta lo que hay en la nevera y el estante. Llena solo los que contaste.</p>` +
+    tabla(["Producto", "Hay en físico"], lista.map((p) =>
+      `<tr><td>${esc(p.nombre)}</td><td><input type="number" min="0" step="1" data-id="${p.id}" style="width:100px"></td></tr>`)) +
+    `<p><button id="enviar">Enviar conteo</button></p>`;
+  $("#enviar").onclick = async (e) => {
+    const llenos = [...document.querySelectorAll("input[data-id]")].filter((i) => i.value !== "");
+    if (!llenos.length) return avisar("No has contado nada", true);
+    e.target.disabled = true;
+    for (const i of llenos) {
+      const { error } = await db.rpc("can_contar", { producto: Number(i.dataset.id), cuanto: Number(i.value) });
+      if (error) { e.target.disabled = false; return avisar(error.message, true); }
+      i.value = "";
+    }
+    e.target.disabled = false; avisar("Conteo enviado al administrador");
+  };
+}
+
+/* ---------- Administrador ---------- */
+let periodo = "dia", fechaRep = null;
+function rango(tipo, f) {
+  if (tipo === "dia") return [f, f];
+  if (tipo === "semana") {
+    const lunes = sumar(f, -((new Date(f + "T12:00:00Z").getUTCDay() + 6) % 7));
+    return [lunes, sumar(lunes, 6)];
+  }
+  const [a, m] = f.split("-").map(Number);
+  return [f.slice(0, 8) + "01", new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10)];
+}
+
+async function verReportes() {
+  fechaRep = fechaRep || hoy();
+  const [desde, hasta] = rango(periodo, fechaRep);
+  const [todas, lista, gastos] = await Promise.all([ventasEntre(desde, hasta), productos(), gastosEntre(desde, hasta)]);
+  const v = todas.filter((x) => !x.anulada);
+  const suma = (arr, fn) => arr.reduce((s, x) => s + fn(x), 0);
+  const valor = (x) => x.precio * x.cantidad;
+  const agrupar = (clave) => {
+    const g = new Map();
+    for (const x of v) {
+      const k = clave(x), r = g.get(k) || { cant: 0, total: 0 };
+      r.cant += x.cantidad; r.total += valor(x); g.set(k, r);
+    }
+    return [...g];
+  };
+  const totalGastos = suma(gastos, (g) => Number(g.valor));
+  const bruta = suma(v, (x) => (x.precio - x.costo) * x.cantidad);
+  const bajos = lista.filter((p) => p.activo && p.stock <= p.stock_minimo);
+  $("#vista").innerHTML = `<div class="fila">
+      <select id="periodo"><option value="dia">Diario</option><option value="semana">Semanal</option><option value="mes">Mensual</option></select>
+      <input type="date" id="fecha" value="${fechaRep}">
+      <button class="gris" id="csv">Descargar Excel (CSV)</button></div>
+    <p class="tenue">Del ${desde} al ${hasta}</p>
+    <div class="rejilla">
+      <div class="tarjeta"><div class="tenue">Total vendido</div><div class="cifra">${plata(suma(v, valor))}</div></div>
+      <div class="tarjeta"><div class="tenue">Ganancia en ventas</div><div class="cifra">${plata(bruta)}</div></div>
+      <div class="tarjeta"><div class="tenue">Gastos</div><div class="cifra">${plata(totalGastos)}</div></div>
+      <div class="tarjeta"><div class="tenue">Ganancia neta</div><div class="cifra ${bruta < totalGastos ? "bajo" : ""}">${plata(bruta - totalGastos)}</div></div>
+      <div class="tarjeta"><div class="tenue">Efectivo</div><div class="cifra">${plata(suma(v.filter((x) => x.pago === "efectivo"), valor))}</div></div>
+      <div class="tarjeta"><div class="tenue">Transferencia</div><div class="cifra">${plata(suma(v.filter((x) => x.pago === "transferencia"), valor))}</div></div>
+    </div>
+    ${bajos.length ? `<h2 class="bajo">Por surtir</h2><div class="tarjeta">${bajos.map((p) => `${esc(p.nombre)}: quedan ${p.stock}`).join("<br>")}</div>` : ""}
+    <h2>Qué se vendió</h2>` +
+    tabla(["Producto", "Unidades", "Total"], agrupar((x) => x.can_productos.nombre).sort((a, b) => b[1].total - a[1].total)
+      .map(([k, r]) => `<tr><td>${esc(k)}</td><td class="n">${r.cant}</td><td class="n">${plata(r.total)}</td></tr>`)) +
+    (periodo === "dia" ? "" : `<h2>Día por día</h2>` + tabla(["Día", "Unidades", "Total"], agrupar((x) => diaDe(x.fecha))
+      .map(([k, r]) => `<tr><td>${k}</td><td class="n">${r.cant}</td><td class="n">${plata(r.total)}</td></tr>`))) +
+    (periodo !== "dia" ? "" : `<h2>Ventas del día</h2>` + tabla(["Hora", "Producto", "Cant.", "Total", ""], [...todas].reverse().map((x) =>
+      `<tr><td>${hora(x.fecha)}</td><td>${esc(x.can_productos.nombre)}</td><td class="n">${x.cantidad}</td><td class="n">${plata(valor(x))}</td>
+       <td>${x.anulada ? "Anulada" : `<button class="rojo" data-anular="${x.id}">Anular</button>`}</td></tr>`)));
+  $("#periodo").value = periodo;
+  $("#periodo").onchange = (e) => { periodo = e.target.value; verReportes(); };
+  $("#fecha").onchange = (e) => { if (e.target.value) { fechaRep = e.target.value; verReportes(); } };
+  document.querySelectorAll("[data-anular]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("¿Anular esta venta? El producto vuelve al inventario.")) return;
+    revisar(await db.rpc("can_anular", { venta: Number(b.dataset.anular) }));
+    verReportes();
+  }));
+  $("#csv").onclick = () => {
+    const celda = (t) => `"${String(t).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+    const filas = [["Fecha", "Producto", "Cantidad", "Precio", "Total", "Pago"],
+      ...v.map((x) => [hora(x.fecha), x.can_productos.nombre, x.cantidad, x.precio, valor(x), x.pago])];
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["﻿" + filas.map((f) => f.map(celda).join(";")).join("\r\n")], { type: "text/csv" }));
+    a.download = `ventas_${desde}_a_${hasta}.csv`; a.click();
+  };
+}
+
+const gastosEntre = (desde, hasta) => todo(() => db.from("can_gastos").select("*")
+  .gte("fecha", desde).lte("fecha", hasta).order("fecha", { ascending: false }).order("id", { ascending: false }));
+
+let mesGastos = null;
+async function verGastos() {
+  mesGastos = mesGastos || hoy().slice(0, 7);
+  const g = await gastosEntre(...rango("mes", mesGastos + "-01"));
+  $("#vista").innerHTML = `<h2>Registrar gasto</h2>
+    <form class="tarjeta rejilla" id="gasto">
+      <label>Fecha<input name="fecha" type="date" value="${hoy()}" required></label>
+      <label>¿En qué se gastó?<input name="descripcion" required></label>
+      <label>Valor<input name="valor" type="number" min="1" step="1" required></label>
+      <button>Guardar gasto</button>
+    </form>
+    <h2>Gastos del mes</h2>
+    <div class="fila"><input type="month" id="mes" value="${mesGastos}">
+      <span class="cifra">${plata(g.reduce((s, x) => s + Number(x.valor), 0))}</span></div><p></p>` +
+    tabla(["Fecha", "Gasto", "Valor", ""], g.map((x) =>
+      `<tr><td>${x.fecha}</td><td>${esc(x.descripcion)}</td><td class="n">${plata(x.valor)}</td>
+       <td><button class="rojo" data-borrar="${x.id}">Borrar</button></td></tr>`));
+  $("#mes").onchange = (e) => { if (e.target.value) { mesGastos = e.target.value; verGastos(); } };
+  $("#gasto").onsubmit = async (e) => {
+    e.preventDefault();
+    const boton = e.target.querySelector("button");
+    boton.disabled = true;
+    const d = Object.fromEntries(new FormData(e.target));
+    d.valor = Number(d.valor);
+    const { error } = await db.from("can_gastos").insert(d);
+    if (error) { boton.disabled = false; return avisar(error.message, true); }
+    mesGastos = d.fecha.slice(0, 7); avisar("Gasto guardado"); verGastos();
+  };
+  document.querySelectorAll("[data-borrar]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("¿Borrar este gasto?")) return;
+    revisar(await db.from("can_gastos").delete().eq("id", Number(b.dataset.borrar)));
+    verGastos();
+  }));
+}
+
+async function verInventario(editar) {
+  const lista = await productos();
+  const p = editar || { nombre: "", categoria: "General", precio: "", costo: "", stock: 0, stock_minimo: 5 };
+  const campo = (n, t, tipo = "number") => `<label>${t}<input name="${n}" type="${tipo}" ${tipo === "number" ? 'min="0" step="1"' : ""} value="${esc(p[n])}" required></label>`;
+  $("#vista").innerHTML = `<h2>${editar ? "Editar producto" : "Agregar producto"}</h2>
+    <form class="tarjeta rejilla" id="prod">
+      ${campo("nombre", "Nombre", "text")}${campo("categoria", "Categoría", "text")}
+      ${campo("precio", "Precio de venta")}${campo("costo", "Precio de compra")}
+      ${campo("stock", "Unidades que hay")}${campo("stock_minimo", "Avisar cuando queden")}
+      <button>${editar ? "Guardar cambios" : "Agregar"}</button>
+      ${editar ? '<button type="button" class="gris" id="cancelar">Cancelar</button>' : ""}
+    </form><h2>Inventario</h2>` +
+    tabla(["Producto", "Precio", "Stock", "Acciones"], lista.map((x) =>
+      `<tr><td>${esc(x.nombre)}<div class="tenue">${esc(x.categoria)}${x.activo ? "" : " · oculto"}</div></td>
+       <td class="n">${plata(x.precio)}</td><td class="n ${x.stock <= x.stock_minimo ? "bajo" : ""}">${x.stock}</td>
+       <td><div class="fila"><button data-a="surtir" data-id="${x.id}">Surtir</button>
+       <button class="gris" data-a="editar" data-id="${x.id}">Editar</button>
+       <button class="gris" data-a="ocultar" data-id="${x.id}">${x.activo ? "Ocultar" : "Mostrar"}</button></div></td></tr>`));
+  $("#cancelar")?.addEventListener("click", () => verInventario());
+  $("#prod").onsubmit = async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target));
+    for (const k of ["precio", "costo", "stock", "stock_minimo"]) d[k] = Number(d[k]);
+    // Si no cambiaste las unidades, no se sobrescriben (puede haber ventas mientras editas)
+    if (editar && d.stock === editar.stock) delete d.stock;
+    revisar(await (editar ? db.from("can_productos").update(d).eq("id", editar.id) : db.from("can_productos").insert(d)));
+    avisar("Producto guardado"); verInventario();
+  };
+  document.querySelectorAll("[data-a]").forEach((b) => (b.onclick = async () => {
+    const x = lista.find((i) => i.id === Number(b.dataset.id));
+    if (b.dataset.a === "editar") { await verInventario(x); return window.scrollTo(0, 0); }
+    if (b.dataset.a === "ocultar") revisar(await db.from("can_productos").update({ activo: !x.activo }).eq("id", x.id));
+    else {
+      const n = Number(prompt(`¿Cuántas unidades de ${x.nombre} llegaron?`));
+      if (!Number.isInteger(n) || n <= 0) return;
+      revisar(await db.rpc("can_surtir", { producto: x.id, cuanto: n }));
+      avisar("Inventario actualizado");
+    }
+    verInventario();
+  }));
+}
+
+async function verConteos() {
+  const c = revisar(await db.from("can_conteos").select("*, can_productos(nombre)").order("fecha", { ascending: false }).limit(200));
+  $("#vista").innerHTML = `<h2>Conteos del vendedor</h2>
+    <p class="tenue">Diferencia negativa: falta producto. "Corregir" ajusta el inventario por esa diferencia.</p>` +
+    tabla(["Fecha", "Producto", "Sistema", "Contado", "Dif.", ""], c.map((x) => {
+      const dif = x.contado - x.sistema;
+      return `<tr><td>${hora(x.fecha)}</td><td>${esc(x.can_productos.nombre)}</td><td class="n">${x.sistema}</td><td class="n">${x.contado}</td>
+        <td class="n ${dif < 0 ? "bajo" : ""}">${dif > 0 ? "+" : ""}${dif}</td><td>${x.revisado ? "Revisado" :
+        `<div class="fila">${dif ? `<button data-r="${x.id}" data-s="1">Corregir</button>` : ""}<button class="gris" data-r="${x.id}">Visto</button></div>`}</td></tr>`;
+    }));
+  document.querySelectorAll("[data-r]").forEach((b) => (b.onclick = async () => {
+    revisar(await db.rpc("can_revisar", { conteo: Number(b.dataset.r), ajustar: !!b.dataset.s }));
+    verConteos();
+  }));
+}
+
+iniciar();
+</script>
+</body>
+</html>
