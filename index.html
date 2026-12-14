@@ -37,6 +37,8 @@ form.rejilla label{display:grid;gap:4px;font-size:13px}
 #aviso.error{background:#a32b1f}
 [hidden]{display:none!important}
 form.rejilla input{width:100%;min-width:0}
+.elegir{display:grid;gap:14px;max-width:340px;margin:40px auto;text-align:center}
+.elegir button{padding:22px;font-size:20px}
 </style>
 </head>
 <body>
@@ -88,19 +90,31 @@ async function todo(consulta) {
 const productos = () => todo(() => db.from("can_productos").select("*").order("categoria").order("nombre").order("id"));
 
 /* ---------- Ingreso ---------- */
+const CUENTAS = { admin: "admin@cantina24h.com", vendedor: "vendedor@cantina24h.com" };
 function pantallaIngreso() {
   $("#menu").hidden = true; $("#salir").hidden = true; $("#quien").textContent = "";
   $("#vista").innerHTML = sinConfigurar
     ? `<div class="tarjeta">Falta pegar tu clave <b>publishable</b> en el archivo <b>config.js</b>.</div>`
-    : `<form class="columna" id="ingreso"><h2>Ingresar</h2>
-        <input name="correo" type="email" placeholder="Correo" required autocomplete="username">
-        <input name="clave" type="password" placeholder="Contraseña" required autocomplete="current-password">
-        <button>Entrar</button></form>`;
+    : `<div class="elegir"><h2>¿Quién va a entrar?</h2>
+        <button type="button" data-u="admin">Administrador</button>
+        <button type="button" data-u="vendedor">Vendedor</button></div>
+      <form class="columna" id="ingreso" hidden><h2 id="rol"></h2>
+        <input name="clave" type="password" placeholder="Clave" required autocomplete="current-password">
+        <button>Ingresar</button>
+        <button type="button" class="gris" id="volver">Volver</button></form>`;
+  let correo = "";
+  document.querySelectorAll("[data-u]").forEach((boton) => (boton.onclick = () => {
+    correo = CUENTAS[boton.dataset.u];
+    $("#rol").textContent = boton.textContent;
+    $(".elegir").hidden = true; $("#ingreso").hidden = false;
+    $("#ingreso input").focus();
+  }));
+  $("#volver")?.addEventListener("click", pantallaIngreso);
   $("#ingreso")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const f = new FormData(e.target);
-    const { error } = await db.auth.signInWithPassword({ email: f.get("correo"), password: f.get("clave") });
-    if (error) return avisar("Correo o contraseña incorrectos", true);
+    const clave = new FormData(e.target).get("clave");
+    const { error } = await db.auth.signInWithPassword({ email: correo, password: clave });
+    if (error) return avisar(error.status === 400 ? "Clave incorrecta" : "No se pudo ingresar. Revisa la conexión.", true);
     iniciar();
   });
 }
