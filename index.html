@@ -2,8 +2,15 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cantina 24 horas</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#14342b">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cantina 24h">
 <style>
 :root{
   --verde:#1f6f54; --verde-osc:#14342b; --verde-claro:#eaf3ef;
@@ -14,7 +21,7 @@
 }
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:var(--fondo);color:var(--tinta);-webkit-font-smoothing:antialiased}
-header{display:flex;gap:12px;align-items:center;padding:14px 20px;background:var(--verde-osc);color:#fff;box-shadow:0 2px 10px rgba(20,52,43,.18)}
+header{display:flex;gap:12px;align-items:center;padding:14px 20px;padding-top:calc(14px + env(safe-area-inset-top));background:var(--verde-osc);color:#fff;box-shadow:0 2px 10px rgba(20,52,43,.18)}
 header strong{font-size:18px;letter-spacing:.2px}
 header #quien{margin-left:auto;font-size:14px;opacity:.85}
 #salir{padding:8px 14px;font-size:14px}
@@ -62,7 +69,7 @@ form.rejilla{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax
 form.rejilla label{display:grid;gap:5px;font-size:13px;font-weight:600;color:var(--tenue)}
 form.rejilla input,form.rejilla select{width:100%;min-width:0}
 form.rejilla button{height:44px}
-#carrito{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:3px solid var(--verde);padding:14px 18px;max-height:48vh;overflow:auto;box-shadow:0 -4px 20px rgba(20,52,43,.12);border-radius:16px 16px 0 0}
+#carrito{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:3px solid var(--verde);padding:14px 18px;padding-bottom:calc(14px + env(safe-area-inset-bottom));max-height:48vh;overflow:auto;box-shadow:0 -4px 20px rgba(20,52,43,.12);border-radius:16px 16px 0 0}
 #carrito .fila{padding:6px 0;border-bottom:1px solid var(--linea)}
 #carrito .fila:last-child{border:none}
 #aviso{position:fixed;top:70px;left:50%;transform:translateX(-50%);padding:12px 18px;border-radius:10px;background:var(--verde-osc);color:#fff;z-index:9;max-width:90%;box-shadow:0 6px 20px rgba(0,0,0,.2);font-weight:600;font-size:14px}
@@ -485,6 +492,10 @@ async function verConteos() {
 }
 
 iniciar();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
 </script>
 </body>
 </html>
