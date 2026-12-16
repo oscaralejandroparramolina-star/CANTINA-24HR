@@ -101,7 +101,8 @@ form.rejilla button{height:44px}
 .linea-txt b{overflow:hidden;text-overflow:ellipsis}
 .contador{display:flex;align-items:center;gap:8px}
 .contador button{width:42px;height:42px;padding:0;font-size:22px;border-radius:10px}
-.contador span{min-width:26px;text-align:center;font-weight:700;font-size:18px}
+.contador .cant{width:56px;text-align:center;font-weight:700;font-size:18px;padding:9px 4px;-moz-appearance:textfield}
+.contador .cant::-webkit-outer-spin-button,.contador .cant::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .linea-total{min-width:78px;text-align:right;font-weight:700}
 .hoja-pie{padding:16px 18px;padding-bottom:calc(16px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--linea);display:grid;gap:10px;box-shadow:0 -4px 20px rgba(20,52,43,.08)}
 .hoja-pie .cifra{font-size:28px}
@@ -257,18 +258,20 @@ async function verVender() {
       <button id="verpedido">Ver pedido</button>`;
     $("#verpedido").onclick = abrirDetalle;
   };
-  const refrescar = () => { pintarCatalogo(); pintarBarra(); if (!$("#detalle").hidden) pintarDetalle(); };
+  const refrescar = () => { pintarCatalogo(); pintarBarra(); };
 
+  // Construye la pantalla del pedido UNA vez al abrirla. Luego los + y - se actualizan
+  // en el sitio, sin volver a armar la lista, para que no salte hacia arriba.
   function pintarDetalle() {
     const d = $("#detalle");
     if (!carrito.size) return cerrarDetalle();
     const filas = [...carrito].map(([id, cant]) => {
       const p = prod(id); if (!p) { carrito.delete(id); return ""; }
-      return `<div class="linea">
+      return `<div class="linea" data-linea="${id}">
         <div class="linea-txt"><b>${esc(p.nombre)}</b><small class="tenue">${plata(p.precio)} c/u</small></div>
         <div class="contador">
           <button class="gris" data-menos="${id}" aria-label="Quitar uno">−</button>
-          <span>${cant}</span>
+          <input class="cant" type="number" min="0" inputmode="numeric" value="${cant}" data-cant="${id}" aria-label="Cantidad">
           <button class="gris" data-mas="${id}" aria-label="Agregar uno">+</button>
         </div>
         <span class="linea-total">${plata(p.precio * cant)}</span></div>`;
@@ -276,7 +279,7 @@ async function verVender() {
     d.innerHTML = `<div class="hoja-cab"><b>Tu pedido</b><button class="gris" id="cerrar">✕</button></div>
       <div class="hoja-lista">${filas}</div>
       <div class="hoja-pie">
-        <div class="fila"><span class="cifra" style="flex:1">${plata(totalCarrito())}</span>
+        <div class="fila"><span class="cifra" style="flex:1" id="pietotal">${plata(totalCarrito())}</span>
           <select id="pago"><option value="efectivo">Efectivo</option><option value="transferencia">Transferencia</option></select></div>
         <button id="cobrar">Guardar venta</button>
         <button class="gris" id="seguir">Seguir agregando</button></div>`;
@@ -290,6 +293,32 @@ async function verVender() {
       if (error) { e.target.disabled = false; return avisar(error.message, true); }
       carrito.clear(); pago = "efectivo"; document.body.style.overflow = ""; avisar("Venta guardada"); verVender();
     };
+    const listaEl = $(".hoja-lista");
+    // Cambia la cantidad de un producto y actualiza solo su fila y el total, sin reconstruir.
+    const fijar = (id, nuevo) => {
+      const p = prod(id);
+      if (nuevo > p.stock) { nuevo = p.stock; avisar(`Solo quedan ${p.stock} de ${p.nombre}`, true); }
+      if (nuevo <= 0) carrito.delete(id); else carrito.set(id, nuevo);
+      const fila = listaEl.querySelector(`[data-linea="${id}"]`);
+      if (!carrito.has(id)) { if (fila) fila.remove(); }
+      else if (fila) {
+        fila.querySelector(".cant").value = carrito.get(id);
+        fila.querySelector(".linea-total").textContent = plata(p.precio * carrito.get(id));
+      }
+      $("#pietotal").textContent = plata(totalCarrito());
+      pintarCatalogo(); pintarBarra();
+      if (!carrito.size) cerrarDetalle();
+    };
+    listaEl.onclick = (e) => {
+      const mas = e.target.closest("[data-mas]"), menos = e.target.closest("[data-menos]");
+      if (mas) fijar(Number(mas.dataset.mas), (carrito.get(Number(mas.dataset.mas)) || 0) + 1);
+      else if (menos) fijar(Number(menos.dataset.menos), (carrito.get(Number(menos.dataset.menos)) || 0) - 1);
+    };
+    listaEl.oninput = (e) => {
+      const inp = e.target.closest(".cant"); if (!inp) return;
+      if (inp.value === "") return;            // deja borrar para escribir otro número
+      fijar(Number(inp.dataset.cant), Math.floor(Number(inp.value)) || 0);
+    };
   }
   function abrirDetalle() { $("#detalle").hidden = false; document.body.style.overflow = "hidden"; pintarDetalle(); }
   function cerrarDetalle() { $("#detalle").hidden = true; document.body.style.overflow = ""; }
@@ -301,23 +330,11 @@ async function verVender() {
     pintarCatalogo();
   };
   $("#buscar").oninput = pintarCatalogo;
-  const sumar1 = (id) => {
-    const p = prod(id), n = carrito.get(id) || 0;
+  $("#catalogo").onclick = (e) => {
+    const b = e.target.closest("[data-id]"); if (!b) return;
+    const id = Number(b.dataset.id), p = prod(id), n = carrito.get(id) || 0;
     if (n >= p.stock) return avisar("No quedan más unidades", true);
     carrito.set(id, n + 1); refrescar();
-  };
-  const restar1 = (id) => {
-    const n = (carrito.get(id) || 0) - 1;
-    n > 0 ? carrito.set(id, n) : carrito.delete(id);
-    refrescar();
-  };
-  $("#catalogo").onclick = (e) => {
-    const b = e.target.closest("[data-id]"); if (b) sumar1(Number(b.dataset.id));
-  };
-  $("#detalle").onclick = (e) => {
-    const mas = e.target.closest("[data-mas]"), menos = e.target.closest("[data-menos]");
-    if (mas) sumar1(Number(mas.dataset.mas));
-    else if (menos) restar1(Number(menos.dataset.menos));
   };
   pintarCatalogo(); pintarBarra();
 }
