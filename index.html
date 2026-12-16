@@ -84,6 +84,28 @@ form.rejilla button{height:44px}
 .chip{padding:7px 14px;border-radius:999px;font-size:14px;font-weight:600}
 .chip:hover{border-color:var(--verde);color:var(--verde-osc);background:var(--verde-claro)}
 .chip.activo-chip{background:var(--verde);color:#fff;border-color:var(--verde)}
+#catalogo{padding-bottom:90px}
+.producto{position:relative}
+.badge{position:absolute;top:8px;right:8px;background:var(--verde);color:#fff;min-width:24px;height:24px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;padding:0 6px;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+#barra{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;align-items:center;gap:14px;padding:14px 18px;padding-bottom:calc(14px + env(safe-area-inset-bottom));background:var(--verde-osc);color:#fff;box-shadow:0 -4px 20px rgba(20,52,43,.22)}
+#barra .barra-info{display:flex;flex-direction:column;line-height:1.25}
+#barra .cifra{font-size:22px;color:#fff}
+#barra button{margin-left:auto;background:#fff;color:var(--verde-osc);padding:13px 22px;font-size:16px}
+.hoja{position:fixed;inset:0;z-index:20;background:var(--fondo);display:flex;flex-direction:column}
+.hoja-cab{display:flex;align-items:center;gap:12px;padding:16px 18px;padding-top:calc(16px + env(safe-area-inset-top));background:var(--verde-osc);color:#fff}
+.hoja-cab b{font-size:18px}
+.hoja-cab button{margin-left:auto;width:40px;height:40px;padding:0;font-size:16px}
+.hoja-lista{flex:1;overflow:auto;padding:14px 18px;-webkit-overflow-scrolling:touch}
+.linea{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid var(--linea);border-radius:12px;padding:12px 14px;margin-bottom:10px;box-shadow:var(--sombra)}
+.linea-txt{flex:1;display:flex;flex-direction:column;min-width:0}
+.linea-txt b{overflow:hidden;text-overflow:ellipsis}
+.contador{display:flex;align-items:center;gap:8px}
+.contador button{width:42px;height:42px;padding:0;font-size:22px;border-radius:10px}
+.contador span{min-width:26px;text-align:center;font-weight:700;font-size:18px}
+.linea-total{min-width:78px;text-align:right;font-weight:700}
+.hoja-pie{padding:16px 18px;padding-bottom:calc(16px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--linea);display:grid;gap:10px;box-shadow:0 -4px 20px rgba(20,52,43,.08)}
+.hoja-pie .cifra{font-size:28px}
+.hoja-pie #cobrar{padding:15px;font-size:17px}
 .form-gasto{display:grid;gap:12px;grid-template-columns:2fr 1fr 1fr auto;align-items:end}
 .form-gasto label{display:grid;gap:5px;font-size:13px;font-weight:600;color:var(--tenue)}
 .form-gasto button{height:44px;padding:0 20px}
@@ -205,63 +227,99 @@ async function verVender() {
   $("#vista").innerHTML = `<input id="buscar" placeholder="Buscar producto" style="width:100%">
     <div class="filtros" id="cats">${cats.map((c) =>
       `<button type="button" class="gris chip ${c === catVenta ? "activo-chip" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`).join("")}</div>
-    <p class="tenue">Toca un producto para agregarlo a la venta.</p>
-    <div class="rejilla" id="catalogo"></div><div id="carrito" hidden></div>`;
+    <p class="tenue">Toca un producto para agregarlo. Tócalo otra vez para sumar más.</p>
+    <div class="rejilla" id="catalogo"></div>
+    <div id="barra" hidden></div>
+    <div id="detalle" class="hoja" hidden></div>`;
+  const prod = (id) => lista.find((x) => x.id === id);
+  const totalCarrito = () => [...carrito].reduce((s, [id, c]) => s + (prod(id) ? prod(id).precio * c : 0), 0);
+  const unidades = () => [...carrito.values()].reduce((a, b) => a + b, 0);
+
   const pintarCatalogo = () => {
     const q = $("#buscar").value.toLowerCase();
     $("#catalogo").innerHTML = lista
       .filter((p) => p.nombre.toLowerCase().includes(q) && (catVenta === "Todas" || p.categoria === catVenta))
-      .map((p) =>
-      `<button class="producto" data-id="${p.id}" ${p.stock ? "" : "disabled"}>
-        <b>${esc(p.nombre)}</b><span>${plata(p.precio)}</span>
-        <small class="${p.stock <= p.stock_minimo ? "bajo" : ""}">Quedan ${p.stock}</small></button>`).join("")
-      || `<p>No hay productos.</p>`;
+      .map((p) => {
+        const n = carrito.get(p.id) || 0;
+        return `<button class="producto" data-id="${p.id}" ${p.stock ? "" : "disabled"}>
+          ${n ? `<span class="badge">${n}</span>` : ""}
+          <b>${esc(p.nombre)}</b><span>${plata(p.precio)}</span>
+          <small class="${p.stock <= p.stock_minimo ? "bajo" : ""}">Quedan ${p.stock}</small></button>`;
+      }).join("") || `<p>No hay productos.</p>`;
   };
+  const pintarBarra = () => {
+    const barra = $("#barra");
+    barra.hidden = !carrito.size;
+    if (!carrito.size) return;
+    const n = unidades();
+    barra.innerHTML = `<div class="barra-info"><b>${n} ${n === 1 ? "producto" : "productos"}</b>
+      <span class="cifra">${plata(totalCarrito())}</span></div>
+      <button id="verpedido">Ver pedido</button>`;
+    $("#verpedido").onclick = abrirDetalle;
+  };
+  const refrescar = () => { pintarCatalogo(); pintarBarra(); if (!$("#detalle").hidden) pintarDetalle(); };
+
+  function pintarDetalle() {
+    const d = $("#detalle");
+    if (!carrito.size) return cerrarDetalle();
+    const filas = [...carrito].map(([id, cant]) => {
+      const p = prod(id); if (!p) { carrito.delete(id); return ""; }
+      return `<div class="linea">
+        <div class="linea-txt"><b>${esc(p.nombre)}</b><small class="tenue">${plata(p.precio)} c/u</small></div>
+        <div class="contador">
+          <button class="gris" data-menos="${id}" aria-label="Quitar uno">−</button>
+          <span>${cant}</span>
+          <button class="gris" data-mas="${id}" aria-label="Agregar uno">+</button>
+        </div>
+        <span class="linea-total">${plata(p.precio * cant)}</span></div>`;
+    }).join("");
+    d.innerHTML = `<div class="hoja-cab"><b>Tu pedido</b><button class="gris" id="cerrar">✕</button></div>
+      <div class="hoja-lista">${filas}</div>
+      <div class="hoja-pie">
+        <div class="fila"><span class="cifra" style="flex:1">${plata(totalCarrito())}</span>
+          <select id="pago"><option value="efectivo">Efectivo</option><option value="transferencia">Transferencia</option></select></div>
+        <button id="cobrar">Guardar venta</button>
+        <button class="gris" id="seguir">Seguir agregando</button></div>`;
+    $("#pago").value = pago;
+    $("#pago").onchange = (e) => (pago = e.target.value);
+    $("#cerrar").onclick = $("#seguir").onclick = cerrarDetalle;
+    $("#cobrar").onclick = async (e) => {
+      e.target.disabled = true;
+      const items = [...carrito].map(([id, cantidad]) => ({ id, cantidad }));
+      const { error } = await db.rpc("can_vender", { items, medio: pago });
+      if (error) { e.target.disabled = false; return avisar(error.message, true); }
+      carrito.clear(); pago = "efectivo"; document.body.style.overflow = ""; avisar("Venta guardada"); verVender();
+    };
+  }
+  function abrirDetalle() { $("#detalle").hidden = false; document.body.style.overflow = "hidden"; pintarDetalle(); }
+  function cerrarDetalle() { $("#detalle").hidden = true; document.body.style.overflow = ""; }
+
   $("#cats").onclick = (e) => {
     const b = e.target.closest("[data-cat]"); if (!b) return;
     catVenta = b.dataset.cat;
     $("#cats").querySelectorAll("button").forEach((x) => x.classList.toggle("activo-chip", x === b));
     pintarCatalogo();
   };
-  const pintarCarrito = () => {
-    const c = $("#carrito");
-    c.hidden = !carrito.size;
-    let total = 0;
-    const filas = [...carrito].map(([id, cant]) => {
-      const p = lista.find((x) => x.id === id);
-      if (!p) { carrito.delete(id); return ""; }
-      total += p.precio * cant;
-      return `<div class="fila"><span style="flex:1">${cant} × ${esc(p.nombre)}</span><span>${plata(p.precio * cant)}</span>
-        <button class="gris" data-menos="${id}" aria-label="Quitar uno">−</button></div>`;
-    }).join("");
-    c.innerHTML = `${filas}<div class="fila" style="margin-top:8px">
-      <span class="cifra" style="flex:1">${plata(total)}</span>
-      <select id="pago"><option value="efectivo">Efectivo</option><option value="transferencia">Transferencia</option></select>
-      <button id="cobrar">Guardar venta</button></div>`;
-    $("#pago").value = pago;
-    $("#pago").onchange = (e) => (pago = e.target.value);
-    $("#cobrar").onclick = async (e) => {
-      e.target.disabled = true;
-      const items = [...carrito].map(([id, cantidad]) => ({ id, cantidad }));
-      const { error } = await db.rpc("can_vender", { items, medio: pago });
-      if (error) { e.target.disabled = false; return avisar(error.message, true); }
-      carrito.clear(); pago = "efectivo"; avisar("Venta guardada"); verVender();
-    };
-  };
   $("#buscar").oninput = pintarCatalogo;
-  $("#catalogo").onclick = (e) => {
-    const b = e.target.closest("[data-id]"); if (!b) return;
-    const id = Number(b.dataset.id), p = lista.find((x) => x.id === id), n = carrito.get(id) || 0;
+  const sumar1 = (id) => {
+    const p = prod(id), n = carrito.get(id) || 0;
     if (n >= p.stock) return avisar("No quedan más unidades", true);
-    carrito.set(id, n + 1); pintarCarrito();
+    carrito.set(id, n + 1); refrescar();
   };
-  $("#carrito").onclick = (e) => {
-    const id = Number(e.target.dataset.menos); if (!id) return;
-    const n = carrito.get(id) - 1;
-    n ? carrito.set(id, n) : carrito.delete(id);
-    pintarCarrito();
+  const restar1 = (id) => {
+    const n = (carrito.get(id) || 0) - 1;
+    n > 0 ? carrito.set(id, n) : carrito.delete(id);
+    refrescar();
   };
-  pintarCatalogo(); pintarCarrito();
+  $("#catalogo").onclick = (e) => {
+    const b = e.target.closest("[data-id]"); if (b) sumar1(Number(b.dataset.id));
+  };
+  $("#detalle").onclick = (e) => {
+    const mas = e.target.closest("[data-mas]"), menos = e.target.closest("[data-menos]");
+    if (mas) sumar1(Number(mas.dataset.mas));
+    else if (menos) restar1(Number(menos.dataset.menos));
+  };
+  pintarCatalogo(); pintarBarra();
 }
 
 /* ---------- Vendedor: mis ventas y conteo ---------- */
