@@ -136,7 +136,7 @@ const hoy = () => new Date().toLocaleDateString("en-CA", { timeZone: ZONA }); //
 const hora = (f) => new Date(f).toLocaleString("es-CO", { timeZone: ZONA, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const diaDe = (f) => new Date(f).toLocaleDateString("en-CA", { timeZone: ZONA });
 
-const CATEGORIAS = ["Cervezas", "Aguardientes", "Cigarrillos", "Paquetes", "Bebidas", "Dulces", "General"];
+const CATEGORIAS = ["Cervezas botella", "Cervezas lata", "Aguardientes", "Licores", "Gaseosas", "Energizantes", "Bebidas", "Paquetes", "Dulces", "Cigarrillos", "Medicamentos", "Aseo personal", "General"];
 
 const sinConfigurar = window.CONFIG.key.startsWith("PEGA");
 const db = sinConfigurar ? null : window.supabase.createClient(window.CONFIG.url, window.CONFIG.key);
